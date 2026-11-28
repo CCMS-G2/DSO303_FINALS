@@ -33,3 +33,11 @@ variable "ecs_task_role_arns" {
   description = "Execution and task roles the ECS deploy action passes to new task definitions."
   type        = list(string)
 }
+
+variable "frontend" {
+  description = "Frontend bucket and CloudFront distribution the frontend pipeline publishes to."
+  type = object({
+    bucket_name     = string
+    distribution_id = string
+  })
+}

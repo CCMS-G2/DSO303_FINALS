@@ -207,7 +207,7 @@ ccms/
   db/init.sql                      schema + seed data, loads automatically
   docker-compose.yml               Postgres, MailHog, and all services
   .env.example                     copied to .env for Option A
-  frontend/                        index.html, style.css, app.js, config.js, serve.js
+  frontend/                        index.html, style.css, app.js, config.js, serve.js, buildspec.yml
   services/
     auth-service/src/app.js
     complaint-service/src/app.js   + eventBus.js (HTTP locally, SQS on AWS)
@@ -228,7 +228,7 @@ The same code runs in both places; environment variables decide which backing se
 | Notification Service | Lambda triggered by SQS |
 | Upload URL from disk storage | S3 pre-signed URL |
 | Services run with `node` | Docker containers on ECS Fargate |
-| Frontend on `serve.js` | S3 + CloudFront |
+| Frontend on `serve.js` | S3 + CloudFront, published by the `ccms-frontend` pipeline |
 
 ### Deploying to your own AWS account
 
@@ -278,7 +278,20 @@ scripts/aws-up.sh     # build + push images, terraform apply, load schema, roll 
 scripts/aws-down.sh   # destroy everything except the state bucket
 ```
 
-`aws-up.sh` prints the CloudFront URL at the end. Log in with the test accounts above.
+`aws-up.sh` prints the CloudFront URL at the end.
+
+### Continuous delivery
+
+After the first deploy, pushes to `main` deploy themselves through CodePipeline (approve the
+`ccms-github` connection once under Developer Tools → Settings → Connections):
+
+| Change under | Pipeline | What it does |
+|---|---|---|
+| `services/auth-service/**` | `ccms-auth-service` | audit, test, build image, push to ECR, ECS rolling update |
+| `services/complaint-service/**` | `ccms-complaint-service` | same as above |
+| `frontend/**` | `ccms-frontend` | syntax check, copy files to S3, invalidate CloudFront |
+
+`config.js` is never published by the pipeline: Terraform writes the AWS version with the API URL. Log in with the test accounts above.
 
 Rules:
 
