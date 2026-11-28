@@ -68,6 +68,8 @@ function timeAgo(s) {
 }
 function daysOpen(s) { return Math.floor((Date.now() - new Date(s)) / 86400000); }
 function fmtBytes(n) { return n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`; }
+// "changed from IN_PROGRESS to RESOLVED" -> "changed from In progress to Resolved"
+const readable = (text) => String(text ?? '').replace(/\b(SUBMITTED|ASSIGNED|IN_PROGRESS|RESOLVED|CLOSED)\b/g, (s) => STATUS_LABEL[s]);
 const statusTag = (s) => `<span class="status st-${esc(s)}">${esc(STATUS_LABEL[s] || s)}</span>`;
 const nameOf = (list, id) => (list.find((x) => x.id === id) || {}).name || '';
 const personName = (id) => (people.find((p) => p.id === id) || {}).fullName;
@@ -237,7 +239,7 @@ async function loadPeople() {
 // ── Complaint list (FR-05, FR-09, FR-14) ─────────────────────────
 $('btn-refresh').onclick = () => { loadComplaints(); refreshNotificationCount(); };
 $('filters').onchange = () => loadComplaints();
-$('filters').onreset = () => setTimeout(loadComplaints, 0);
+$('filters').onreset = () => setTimeout(() => { if (token) loadComplaints(); }, 0);
 
 function ledgerRow(c, extra = '') {
   const meta = [c.category_name || nameOf(categories, c.category_id), c.location_name || nameOf(locations, c.location_id)];
@@ -505,7 +507,7 @@ async function loadNotifications() {
   if (!items.length) { $('notifications').innerHTML = '<li class="empty">Nothing yet. Updates on your complaints will appear here.</li>'; return; }
   $('notifications').innerHTML = items.map((n) => `<li class="notice${n.is_read ? '' : ' unread'}">
       <time datetime="${esc(n.created_at)}" title="${esc(fmtDateTime(n.created_at))}">${timeAgo(n.created_at)}</time>
-      <p>${n.is_read ? '' : '<span class="new-label">New</span>'}${esc(n.message)}</p>
+      <p>${n.is_read ? '' : '<span class="new-label">New</span>'}${esc(readable(n.message))}</p>
       <span class="notice-links">${n.complaint_id ? `<a class="btn-link" href="#/complaint/${esc(n.complaint_id)}">Open</a>` : ''}
         ${n.is_read ? '' : `<button type="button" class="btn-link" data-read="${esc(n.id)}">Mark read</button>`}</span>
     </li>`).join('');
