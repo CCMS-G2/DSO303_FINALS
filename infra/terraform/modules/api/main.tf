@@ -45,9 +45,15 @@ resource "aws_apigatewayv2_integration" "notifications" {
   payload_format_version = "2.0"
 }
 
+# Explicit methods, not ANY: an ANY route would also catch the browser's
+# OPTIONS preflight and send it to the ALB, which has nothing at
+# /api/notifications (that lives on Lambda) and answers 404, so the browser
+# blocks the call. With no OPTIONS route, API Gateway answers every preflight
+# itself from cors_configuration above.
 resource "aws_apigatewayv2_route" "services" {
+  for_each  = toset(["GET", "POST", "PATCH"])
   api_id    = aws_apigatewayv2_api.this.id
-  route_key = "ANY /api/{proxy+}"
+  route_key = "${each.key} /api/{proxy+}"
   target    = "integrations/${aws_apigatewayv2_integration.alb.id}"
 }
 
