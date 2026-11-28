@@ -27,13 +27,64 @@ The links work only while the stack is deployed. It is removed with `scripts/aws
 | ![Catalogue](evidence/app-admin-catalogue.png) | **Categories and locations (FR-20).** |
 | ![Mobile](evidence/app-mobile-detail.png) | **Responsive on a 390 px phone screen (NFR-06).** |
 
-## 2. Network, compute and data
+## 2. Health check
 
-> Screenshots for CloudFront, the S3 buckets, API Gateway (routes, VPC link, CORS), the VPC resource
-> map and security groups, the internal ALB and target groups, the ECS cluster and services, ECR, RDS
-> and Secrets Manager were taken during the rehearsal. Add them to `docs/evidence/` and list them here.
+| | |
+|---|---|
+| ![Status](evidence/terminal-demo-status.png) | **`scripts/demo.sh status`:** both ECS services at 2/2 tasks, both queues empty, all 10 alarms OK. |
 
-## 3. Events and serverless
+## 3. Frontend: CloudFront and S3
+
+| | |
+|---|---|
+| ![CloudFront](evidence/cloudfront-distributions.png) | **CloudFront distribution `EHNHPHKY9U6PE`** serving `d1m8z0a1mldnmg.cloudfront.net`. |
+| ![Objects](evidence/s3-frontend-objects.png) | **Frontend bucket:** `index.html`, `app.js`, `style.css`, and `config.js` (written by Terraform with the API URL). |
+| ![Block public access](evidence/s3-frontend-block-public-access.png) | **Block all public access: on.** |
+| ![Bucket policy](evidence/s3-frontend-bucket-policy.png) | **Only this CloudFront distribution may read the bucket** (Origin Access Control). |
+| ![Buckets](evidence/s3-ccms-buckets.png) | **The four CCMS buckets:** evidence photos, frontend, pipeline artifacts, Terraform state. |
+
+## 4. API Gateway
+
+| | |
+|---|---|
+| ![Routes](evidence/apigw-routes.png) | **Routes.** Taken before a later fix: `ANY /api/{proxy+}` is now `GET`, `POST` and `PATCH /api/{proxy+}`, so API Gateway answers browser CORS preflights itself. |
+| ![Notifications route](evidence/apigw-route-notifications.png) | **`GET /api/notifications`** goes to Lambda. |
+| ![Read route](evidence/apigw-route-notifications-read.png) | **`PATCH /api/notifications/{id}/read`.** |
+| ![ALB integration](evidence/apigw-integration-alb.png) | **Service routes → VPC link → internal ALB on port 80.** |
+| ![Lambda integration](evidence/apigw-integration-lambda.png) | **Notification routes → `ccms-notification-api` Lambda.** |
+| ![VPC link](evidence/apigw-vpc-link.png) | **VPC link in the private app subnets of both AZs (10.0.11.0/24, 10.0.12.0/24).** |
+| ![CORS](evidence/apigw-cors.png) | **CORS allows only the CloudFront origin.** |
+
+## 5. Network
+
+| | |
+|---|---|
+| ![Resource map](evidence/vpc-resource-map.png) | **VPC resource map:** 6 subnets (public, private app, private DB) across ap-south-1a and 1b, route tables, Internet Gateway, one NAT Gateway, S3 gateway endpoint. |
+| ![VPC](evidence/vpc-details.png) | **`ccms-vpc`, 10.0.0.0/16.** |
+| ![Security groups](evidence/vpc-security-groups.png) | **Security group chain:** VPC link → ALB → ECS → RDS; Lambda → RDS. |
+| ![ALB](evidence/alb-internal.png) | **Internal Application Load Balancer** in both private app subnets, not reachable from the internet. |
+| ![Target groups](evidence/alb-target-groups.png) | **Target groups:** auth (3000) and complaint (3001), health check `/health`. |
+
+## 6. Containers: ECS and ECR
+
+| | |
+|---|---|
+| ![Services](evidence/ecs-services.png) | **`ccms-cluster`:** two Fargate services, 2/2 tasks each, Container Insights on. |
+| ![Auth health](evidence/ecs-auth-service-health.png) | **auth-service:** 2 healthy targets behind the ALB. |
+| ![Complaint health](evidence/ecs-complaint-service-health.png) | **complaint-service:** 2 healthy targets behind the ALB. |
+| ![Repositories](evidence/ecr-repositories.png) | **ECR repositories**, AES-256 encryption. |
+| ![Auth images](evidence/ecr-auth-images.png) | **Images tagged with the Git commit:** `8b61ce8` from the first deploy, `caa64dc` built by CodePipeline. |
+| ![Complaint images](evidence/ecr-complaint-images.png) | **Same for the Complaint Service.** |
+
+## 7. Data
+
+| | |
+|---|---|
+| ![RDS](evidence/rds-postgres.png) | **RDS PostgreSQL (db.t4g.micro)**, no internet access gateway. |
+| ![Secrets](evidence/secrets-manager.png) | **Database credentials and JWT secret in Secrets Manager**, injected into the tasks at start-up. |
+| ![Queues](evidence/sqs-queues.png) | **SQS event queue and dead-letter queue**, encrypted, both empty. |
+
+## 8. Events and serverless
 
 | | |
 |---|---|
@@ -45,7 +96,7 @@ The links work only while the stack is deployed. It is removed with `scripts/aws
 | ![X-Ray on](evidence/lambda-consumer-xray-logging.png) | **X-Ray tracing enabled; logs to CloudWatch.** |
 | ![API trigger](evidence/lambda-notification-api-trigger.png) | **API Gateway → notification API Lambda.** |
 
-## 4. Monitoring and audit
+## 9. Monitoring and audit
 
 | | |
 |---|---|
@@ -61,7 +112,7 @@ The links work only while the stack is deployed. It is removed with `scripts/aws
 | ![Budget](evidence/budget-ccms-monthly.png) | **AWS Budgets: USD 20/month, alert at 80% forecast (NFR-10).** |
 | ![CloudTrail](evidence/cloudtrail-ecs-events.png) | **CloudTrail event history: who changed what in ECS.** |
 
-## 5. CI/CD
+## 10. CI/CD
 
 | | |
 |---|---|
