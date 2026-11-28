@@ -260,7 +260,12 @@ resource "aws_ecs_service" "service" {
   depends_on = [aws_lb_listener_rule.service, aws_iam_role_policy_attachment.execution_managed]
 
   lifecycle {
-    ignore_changes = [desired_count] # owned by auto scaling after creation
+    # desired_count is owned by auto scaling after creation. task_definition is
+    # owned by CodePipeline: each deploy registers a new revision with the commit
+    # tag, and Terraform must not roll the service back to its own revision.
+    # Terraform still creates the first revision; to roll out a Terraform-side
+    # change (for example a new environment variable), run that service's pipeline.
+    ignore_changes = [desired_count, task_definition]
   }
 }
 
