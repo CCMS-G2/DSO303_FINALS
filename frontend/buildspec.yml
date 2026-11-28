@@ -1,0 +1,16 @@
+# CodeBuild steps for the frontend pipeline (infra/terraform/modules/cicd/frontend.tf).
+# Environment variables: FRONTEND_BUCKET, DISTRIBUTION_ID
+#
+# config.js is deliberately not uploaded: Terraform writes the AWS version
+# (with the API Gateway URL); the repository copy is the empty local one.
+version: 0.2
+
+phases:
+  build:
+    commands:
+      - cd frontend
+      - node --check app.js
+      - aws s3 cp index.html "s3://$FRONTEND_BUCKET/index.html" --content-type text/html --cache-control no-cache
+      - aws s3 cp app.js     "s3://$FRONTEND_BUCKET/app.js"     --content-type text/javascript --cache-control no-cache
+      - aws s3 cp style.css  "s3://$FRONTEND_BUCKET/style.css"  --content-type text/css --cache-control no-cache
+      - aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "/*" --query Invalidation.Id --output text

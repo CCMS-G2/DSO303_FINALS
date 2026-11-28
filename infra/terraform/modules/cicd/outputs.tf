@@ -10,3 +10,7 @@ output "connection_status" {
 output "pipeline_names" {
   value = { for k, p in aws_codepipeline.service : k => p.name }
 }
+
+output "frontend_pipeline_name" {
+  value = aws_codepipeline.frontend.name
+}

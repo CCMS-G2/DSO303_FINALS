@@ -169,7 +169,7 @@ module "monitoring" {
 
 # ---------------------------------------------------------------------------
 # CI/CD: a push to main that changes services/<name>/** rebuilds and deploys
-# only that service. Approve the GitHub connection once in the console first.
+# only that service; a change to frontend/** republishes the frontend. Approve the GitHub connection once in the console first.
 # ---------------------------------------------------------------------------
 module "cicd" {
   source = "./modules/cicd"
@@ -189,4 +189,9 @@ module "cicd" {
     }
   }
   ecr_repository_arns = module.ecr.repository_arns
+
+  frontend = {
+    bucket_name     = module.cdn.bucket_name
+    distribution_id = module.cdn.distribution_id
+  }
 }
