@@ -6,57 +6,77 @@ const AUTH         = CFG.apiUrl || 'http://localhost:3000';
 const COMPLAINT    = CFG.apiUrl || 'http://localhost:3001';
 const NOTIFICATION = CFG.apiUrl || 'http://localhost:3002';
 
-let token = sessionStorage.getItem('ccms_token') || null;
-let user  = JSON.parse(sessionStorage.getItem('ccms_user') || 'null');
+const MAX_PHOTOS = 3;                     // FR-04
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;  // FR-04
+const PHOTO_TYPES = ['image/jpeg', 'image/png'];
+const POLL_MS = 60 * 1000;                // proposal: notifications refresh every 60 s
 
+const STATUS_LABEL = {
+  SUBMITTED: 'Submitted', ASSIGNED: 'Assigned', IN_PROGRESS: 'In progress', RESOLVED: 'Resolved', CLOSED: 'Closed',
+};
+const ROLE_LABEL = { STUDENT: 'Student', STAFF: 'Staff', ADMIN: 'Administrator' };
+
+let token = sessionStorage.getItem('ccms_token');
+let user  = JSON.parse(sessionStorage.getItem('ccms_user') || 'null');
+let categories = [];
+let locations  = [];
+let people     = [];   // admin only: every account, for names
+let photos     = [];   // files chosen on the new-complaint form
+let pollTimer  = null;
+
+// ── Helpers ──────────────────────────────────────────────────────
 const $ = (id) => document.getElementById(id);
 const show = (id, on) => $(id).classList.toggle('hidden', !on);
 
-// ── Toast notifications ──────────────────────────────────────────
-function toast(msg, type = '') {
+// Everything user-supplied goes through esc() before reaching innerHTML.
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+function toast(message, kind = '') {
   const el = document.createElement('div');
-  el.className = `toast ${type}`;
-  el.textContent = msg;
-  $('toast-container').appendChild(el);
-  setTimeout(() => el.remove(), 3500);
+  el.className = `toast ${kind}`;
+  el.textContent = message;
+  $('toasts').appendChild(el);
+  setTimeout(() => el.remove(), 4000);
 }
 
-// ── Resolution note modal (replaces prompt()) ────────────────────
-function askNote() {
-  return new Promise((resolve) => {
-    $('modal-note').value = '';
-    show('modal-overlay', true);
-    $('modal-note').focus();
-
-    const confirm = () => {
-      const note = $('modal-note').value.trim();
-      if (!note) { $('modal-note').focus(); return; }
-      cleanup();
-      resolve(note);
-    };
-    const cancel = () => { cleanup(); resolve(null); };
-
-    function cleanup() {
-      show('modal-overlay', false);
-      $('modal-confirm').onclick = null;
-      $('modal-cancel').onclick  = null;
-    }
-
-    $('modal-confirm').onclick = confirm;
-    $('modal-cancel').onclick  = cancel;
-  });
+async function busy(btn, label, fn) {
+  const original = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = label;
+  try { return await fn(); } finally { btn.disabled = false; btn.textContent = original; }
 }
 
-// ── Button loading state ─────────────────────────────────────────
-function setBtnLoading(btn, loading) {
-  if (loading) {
-    btn._label = btn.innerHTML;
-    btn.innerHTML = '<span class="spinner"></span>';
-    btn.disabled = true;
-  } else {
-    if (btn._label !== undefined) btn.innerHTML = btn._label;
-    btn.disabled = false;
-  }
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function fmtDate(s) {
+  const d = new Date(s);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+function fmtDateTime(s) {
+  const d = new Date(s);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+function timeAgo(s) {
+  const secs = Math.floor((Date.now() - new Date(s)) / 1000);
+  if (secs < 60) return 'just now';
+  if (secs < 3600) return `${Math.floor(secs / 60)} min ago`;
+  if (secs < 86400) return `${Math.floor(secs / 3600)} h ago`;
+  const days = Math.floor(secs / 86400);
+  return days === 1 ? 'yesterday' : `${days} days ago`;
+}
+function daysOpen(s) { return Math.floor((Date.now() - new Date(s)) / 86400000); }
+function fmtBytes(n) { return n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`; }
+const statusTag = (s) => `<span class="status st-${esc(s)}">${esc(STATUS_LABEL[s] || s)}</span>`;
+const nameOf = (list, id) => (list.find((x) => x.id === id) || {}).name || '';
+const personName = (id) => (people.find((p) => p.id === id) || {}).fullName;
+
+// On AWS the API returns short-lived pre-signed S3 links (imageUrls);
+// locally the Complaint Service serves the files itself.
+function photoUrls(c) {
+  if (Array.isArray(c.imageUrls)) return c.imageUrls;
+  return (c.image_keys || []).map((k) => `${COMPLAINT}/api/complaints/uploads/file/${k}`);
 }
 
 // ── API client ───────────────────────────────────────────────────
@@ -65,400 +85,572 @@ async function api(base, path, options = {}) {
   if (token) headers.Authorization = `Bearer ${token}`;
   if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
   const res = await fetch(base + path, { ...options, headers });
+  if (res.status === 401 && token) {
+    signOut();
+    toast('Your session has expired. Please sign in again.', 'err');
+    throw new Error('Session expired');
+  }
   if (res.status === 204) return null;
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new Error((data && data.error) || `Request failed (${res.status})`);
+  if (!res.ok) throw new Error((data && (data.error || data.message)) || `Request failed (${res.status})`);
   return data;
 }
 
-// ── Auth ─────────────────────────────────────────────────────────
+// ── Session ──────────────────────────────────────────────────────
 async function signIn(email, password) {
-  const data = await api(AUTH, '/api/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ email, password }),
-  });
+  const data = await api(AUTH, '/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
   token = data.token;
-  user  = data.user;
+  user = data.user;
   sessionStorage.setItem('ccms_token', token);
   sessionStorage.setItem('ccms_user', JSON.stringify(user));
-  render();
+  await afterSignIn();
+  go('#/complaints');
 }
 
-$('btn-login').onclick = async () => {
-  const btn = $('btn-login');
-  $('login-error').textContent = '';
-  setBtnLoading(btn, true);
-  try {
-    await signIn($('login-email').value, $('login-password').value);
-  } catch (err) {
-    $('login-error').textContent = err.message;
-  } finally {
-    setBtnLoading(btn, false);
-  }
-};
-
-// ── Sign up ──────────────────────────────────────────────────────
-$('link-signup').onclick = (e) => { e.preventDefault(); showSignup(true); };
-$('link-signin').onclick = (e) => { e.preventDefault(); showSignup(false); };
-
-function showSignup(on) {
-  $('signup-error').textContent = '';
-  show('view-signup', on);
-  show('view-login', !on);
-}
-
-$('btn-signup').onclick = async () => {
-  const btn   = $('btn-signup');
-  const email = $('signup-email').value.trim();
-  const pass  = $('signup-password').value;
-  $('signup-error').textContent = '';
-  setBtnLoading(btn, true);
-  try {
-    await api(AUTH, '/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ fullName: $('signup-name').value.trim(), email, password: pass }),
-    });
-    $('login-email').value = email;
-    await signIn(email, pass);
-  } catch (err) {
-    $('signup-error').textContent = err.message;
-  } finally {
-    setBtnLoading(btn, false);
-  }
-};
-
-function logout() {
-  token = null; user = null;
+function signOut() {
+  token = null; user = null; people = []; photos = [];
   sessionStorage.clear();
-  render();
+  $('filters').reset();
+  clearInterval(pollTimer);
+  paintChrome();
+  go('#/login');
 }
 
-// ── Navigation ───────────────────────────────────────────────────
-const APP_VIEWS = ['view-submit', 'view-list', 'view-stats', 'view-notifications'];
-
-function showView(id) {
-  APP_VIEWS.forEach((v) => show(v, v === id));
-  document.querySelectorAll('.nav-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.target === id);
-  });
+// Navigate, re-rendering even when the hash is already the target.
+function go(hash) {
+  if (location.hash === hash) route(); else location.hash = hash;
 }
 
-document.querySelectorAll('.nav-btn').forEach((btn) => {
-  btn.addEventListener('click', () => showView(btn.dataset.target));
+async function afterSignIn() {
+  paintChrome();
+  await loadReference();
+  if (user.role === 'ADMIN') await loadPeople();
+  refreshNotificationCount();
+  clearInterval(pollTimer);
+  pollTimer = setInterval(refreshNotificationCount, POLL_MS);
+}
+
+function paintChrome() {
+  const signedIn = Boolean(token && user);
+  show('app-nav', signedIn);
+  document.body.classList.toggle('is-admin', signedIn && user.role === 'ADMIN');
+  if (!signedIn) { $('whoami').innerHTML = ''; return; }
+
+  $('whoami').innerHTML =
+    `<span class="who-name">${esc(user.fullName)}</span>` +
+    `<span class="who-role">${esc(ROLE_LABEL[user.role])}</span>` +
+    '<button type="button" id="btn-signout">Sign out</button>';
+  $('btn-signout').onclick = signOut;
+
+  show('nav-new', user.role === 'STUDENT');
+  ['nav-overview', 'nav-people', 'nav-catalogue'].forEach((id) => show(id, user.role === 'ADMIN'));
+  $('list-title').textContent = { STUDENT: 'My complaints', STAFF: 'Assigned to me', ADMIN: 'All complaints' }[user.role];
+  $('list-kicker').textContent = { STUDENT: 'Your reports', STAFF: 'Your work', ADMIN: 'Every report on campus' }[user.role];
+}
+
+// ── Router ───────────────────────────────────────────────────────
+const VIEWS = ['view-login', 'view-register', 'view-complaints', 'view-detail', 'view-new',
+  'view-notifications', 'view-overview', 'view-people', 'view-catalogue'];
+
+const ROUTES = {
+  login:         { view: 'view-login', public: true },
+  register:      { view: 'view-register', public: true },
+  complaints:    { view: 'view-complaints', load: loadComplaints },
+  complaint:     { view: 'view-detail', load: loadDetail, nav: 'complaints' },
+  new:           { view: 'view-new', roles: ['STUDENT'], load: resetCompose },
+  notifications: { view: 'view-notifications', load: loadNotifications },
+  overview:      { view: 'view-overview', roles: ['ADMIN'], load: loadOverview },
+  people:        { view: 'view-people', roles: ['ADMIN'], load: renderPeople },
+  catalogue:     { view: 'view-catalogue', roles: ['ADMIN'], load: loadCatalogue },
+};
+
+function route() {
+  const [name, param] = location.hash.replace(/^#\/?/, '').split('/');
+  const signedIn = Boolean(token && user);
+  let key = ROUTES[name] ? name : (signedIn ? 'complaints' : 'login');
+  if (!signedIn && !ROUTES[key].public) key = 'login';
+  if (signedIn && ROUTES[key].public) key = 'complaints';
+  if (ROUTES[key].roles && !ROUTES[key].roles.includes(user.role)) key = 'complaints';
+
+  const r = ROUTES[key];
+  VIEWS.forEach((v) => show(v, v === r.view));
+  document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === (r.nav || key)));
+  window.scrollTo(0, 0);
+  if (r.load) r.load(param);
+}
+window.addEventListener('hashchange', route);
+
+// ── Sign in and register ─────────────────────────────────────────
+$('form-login').onsubmit = (e) => {
+  e.preventDefault();
+  $('login-error').textContent = '';
+  busy($('btn-login'), 'Signing in', () => signIn($('login-email').value.trim(), $('login-password').value))
+    .catch((err) => { $('login-error').textContent = err.message; });
+};
+
+document.querySelectorAll('.demo-pick').forEach((b) => {
+  b.onclick = () => {
+    $('login-email').value = b.dataset.email;
+    $('login-password').value = 'Password123!';
+    $('login-password').focus();
+  };
 });
 
-// ── Render (called on login/logout) ─────────────────────────────
-function render() {
-  const signedIn = Boolean(token && user);
-
-  show('view-login',  !signedIn);
-  show('view-signup', false);
-  show('app-nav',     signedIn);
-
-  if (!signedIn) {
-    APP_VIEWS.forEach((v) => show(v, false));
-    $('whoami').textContent = '';
-    return;
-  }
-
-  // Header user info
-  $('whoami').innerHTML =
-    `<span class="user-name">${user.fullName}</span>` +
-    `<span class="user-role">${user.role}</span>`;
-  const signOutBtn = document.createElement('button');
-  signOutBtn.textContent = 'Sign out';
-  signOutBtn.className = 'btn-ghost btn-sm';
-  signOutBtn.style.cssText = 'color:#fff;border-color:rgba(255,255,255,.3);';
-  signOutBtn.onclick = logout;
-  $('whoami').appendChild(signOutBtn);
-
-  // Show/hide role-specific nav items
-  show('nav-submit', user.role === 'STUDENT');
-  show('nav-stats',  user.role === 'ADMIN');
-
-  $('list-title').textContent = {
-    STUDENT: 'My Complaints',
-    STAFF:   'Assigned to Me',
-    ADMIN:   'All Complaints',
-  }[user.role];
-
-  if (user.role === 'STUDENT') loadReferenceData();
-  if (user.role === 'ADMIN')   { loadStaffList(); loadStats(); }
-
-  loadComplaints();
-  loadNotifications();
-  showView('view-list');
-}
-
-// ── Reference data ───────────────────────────────────────────────
-async function loadReferenceData() {
-  try {
-    const [categories, locations] = await Promise.all([
-      api(COMPLAINT, '/api/categories'),
-      api(COMPLAINT, '/api/locations'),
-    ]);
-    $('f-category').innerHTML = categories.map((c) => `<option value="${c.id}">${c.name}</option>`).join('');
-    $('f-location').innerHTML = locations.map((l) => `<option value="${l.id}">${l.name}</option>`).join('');
-  } catch (err) {
-    $('submit-msg').innerHTML = `<p class="error">Could not load form options: ${err.message}</p>`;
-  }
-}
-
-let staffList = [];
-async function loadStaffList() {
-  try {
-    staffList = (await api(AUTH, '/api/users')).filter((u) => u.role === 'STAFF' && u.isActive);
-  } catch { staffList = []; }
-}
-
-// ── Submit complaint ─────────────────────────────────────────────
-$('btn-submit').onclick = async () => {
-  const btn = $('btn-submit');
-  setBtnLoading(btn, true);
-  $('submit-msg').innerHTML = '';
-  try {
-    let imageKey = null;
-    const file = $('f-photo').files[0];
-    if (file) {
-      const { key, uploadUrl } = await api(COMPLAINT, '/api/complaints/uploads', {
-        method: 'POST', body: JSON.stringify({ contentType: file.type }),
-      });
-      const put = await fetch(uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': file.type } });
-      if (!put.ok) throw new Error('Photo upload failed');
-      imageKey = key;
-    }
-    const complaint = await api(COMPLAINT, '/api/complaints', {
-      method: 'POST',
-      body: JSON.stringify({
-        categoryId:  Number($('f-category').value),
-        locationId:  Number($('f-location').value),
-        title:       $('f-title').value,
-        description: $('f-description').value,
-        imageKey,
-      }),
+$('form-register').onsubmit = (e) => {
+  e.preventDefault();
+  $('register-error').textContent = '';
+  const email = $('reg-email').value.trim();
+  const password = $('reg-password').value;
+  busy($('btn-register'), 'Creating account', async () => {
+    await api(AUTH, '/api/auth/register', {
+      method: 'POST', body: JSON.stringify({ fullName: $('reg-name').value.trim(), email, password }),
     });
-    $('submit-msg').innerHTML =
-      `<div class="submit-success">✓ Submitted! Reference: <strong>${complaint.reference_no}</strong></div>`;
-    $('f-title').value = '';
-    $('f-description').value = '';
-    $('f-photo').value = '';
-    toast(`Complaint submitted: ${complaint.reference_no}`, 'success');
-    loadComplaints();
-    loadNotifications();
-  } catch (err) {
-    $('submit-msg').innerHTML = `<p class="error">${err.message}</p>`;
-    toast(err.message, 'error');
-  } finally {
-    setBtnLoading(btn, false);
-  }
+    await signIn(email, password);
+    toast('Welcome to CCMS. Your account is ready.', 'ok');
+  }).catch((err) => { $('register-error').textContent = err.message; });
 };
 
-// ── Complaint list ───────────────────────────────────────────────
-$('btn-refresh').onclick = () => { loadComplaints(); loadNotifications(); };
+// ── Reference data ───────────────────────────────────────────────
+async function loadReference() {
+  const all = user.role === 'ADMIN' ? '?all=1' : '';
+  try {
+    [categories, locations] = await Promise.all([
+      api(COMPLAINT, `/api/categories${all}`), api(COMPLAINT, `/api/locations${all}`),
+    ]);
+  } catch { categories = []; locations = []; }
+  const opts = (list) => list.filter((x) => x.is_active).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+  $('f-category').innerHTML = opts(categories);
+  $('f-location').innerHTML = opts(locations);
+  const f = $('filters');
+  f.category.innerHTML = '<option value="">All</option>' + opts(categories);
+  f.location.innerHTML = '<option value="">All</option>' + opts(locations);
+}
+
+async function loadPeople() {
+  try { people = await api(AUTH, '/api/users'); } catch { people = []; }
+  const staff = people.filter((p) => p.role === 'STAFF' && p.isActive);
+  $('filters').staff.innerHTML = '<option value="">Anyone</option>' +
+    staff.map((s) => `<option value="${s.id}">${esc(s.fullName)}</option>`).join('');
+}
+
+// ── Complaint list (FR-05, FR-09, FR-14) ─────────────────────────
+$('btn-refresh').onclick = () => { loadComplaints(); refreshNotificationCount(); };
+$('filters').onchange = () => loadComplaints();
+$('filters').onreset = () => setTimeout(loadComplaints, 0);
+
+function ledgerRow(c, extra = '') {
+  const meta = [c.category_name || nameOf(categories, c.category_id), c.location_name || nameOf(locations, c.location_id)];
+  if (user.role === 'ADMIN') meta.push(c.assigned_staff_id ? `Assigned to ${personName(c.assigned_staff_id) || 'staff'}` : 'Unassigned');
+  const n = (c.image_keys || []).length;
+  if (n) meta.push(n === 1 ? '1 photo' : `${n} photos`);
+  if (extra) meta.push(extra);
+  return `<li><a class="ledger-row" href="#/complaint/${esc(c.id)}">
+      <div class="ref-col"><span class="ref">${esc(c.reference_no)}</span><span class="ref-date">${fmtDate(c.created_at)}</span></div>
+      <div><p class="row-title">${esc(c.title)}</p><div class="row-meta">${meta.filter(Boolean).map((m) => `<span>${esc(m)}</span>`).join('')}</div></div>
+      <div>${statusTag(c.status)}</div>
+    </a></li>`;
+}
 
 async function loadComplaints() {
-  $('list').innerHTML = '<p class="hint" style="text-align:center;padding:24px">Loading…</p>';
+  const params = new URLSearchParams();
+  for (const [k, v] of new FormData($('filters'))) if (v) params.set(k, v);
+  $('list').innerHTML = '<li class="loading">Loading complaints</li>';
+  $('list-summary').textContent = '';
   try {
-    const complaints = await api(COMPLAINT, '/api/complaints');
-    if (!complaints.length) {
-      $('list').innerHTML =
-        '<div class="empty-state"><span class="empty-icon">📋</span><p>No complaints yet.</p></div>';
-      return;
-    }
-    $('list').innerHTML = '';
-    complaints.forEach((c) => $('list').appendChild(complaintCard(c)));
+    const rows = await api(COMPLAINT, `/api/complaints${params.toString() ? `?${params}` : ''}`);
+    const filtered = params.toString() !== '';
+    $('list-summary').textContent = `${rows.length} ${rows.length === 1 ? 'complaint' : 'complaints'}${filtered ? ' match these filters' : ''}`;
+    $('list').innerHTML = rows.length ? rows.map((c) => ledgerRow(c)).join('')
+      : `<li class="empty">${filtered ? 'Nothing matches these filters.' : user.role === 'STUDENT' ? 'You have not reported anything yet.' : 'Nothing here yet.'}</li>`;
   } catch (err) {
-    $('list').innerHTML = `<p class="error">${err.message}</p>`;
+    $('list').innerHTML = `<li class="empty">${esc(err.message)}</li>`;
   }
 }
 
-function nextActions(c) {
-  if (user.role === 'STAFF' && c.assigned_staff_id === user.id) {
-    if (c.status === 'ASSIGNED')     return ['IN_PROGRESS'];
-    if (c.status === 'IN_PROGRESS')  return ['RESOLVED'];
-  }
-  if (c.status === 'RESOLVED' && (user.role === 'ADMIN' || c.student_id === user.id)) return ['CLOSED'];
-  return [];
+// ── Complaint detail (FR-06, FR-10 to FR-12, FR-15, FR-19, FR-22) ─
+// Who made a change. Admins see real names; others see the role, which the
+// lifecycle rules make unambiguous for every transition except closing.
+function actor(id, toStatus) {
+  if (id === user.id) return 'You';
+  if (personName(id)) return personName(id);
+  return {
+    SUBMITTED: 'The student', ASSIGNED: 'An administrator', IN_PROGRESS: 'Assigned staff',
+    RESOLVED: 'Assigned staff', CLOSED: user.role === 'STUDENT' ? 'An administrator' : 'The student or an administrator',
+  }[toStatus] || 'Staff';
 }
 
-function timeAgo(dateStr) {
-  const secs = Math.floor((Date.now() - new Date(dateStr)) / 1000);
-  if (secs < 60)    return 'just now';
-  if (secs < 3600)  return `${Math.floor(secs / 60)}m ago`;
-  if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`;
-  return `${Math.floor(secs / 86400)}d ago`;
-}
-
-function complaintCard(c) {
-  const el = document.createElement('div');
-  el.className = `complaint s-${c.status}`;
-
-  el.innerHTML = `
-    <div class="complaint-top">
-      <div class="complaint-title">${c.title}</div>
-      <span class="status ${c.status}">${c.status.replace('_', '\u202f')}</span>
-    </div>
-    <div class="complaint-meta">
-      <span>${c.reference_no}</span>
-      <span>${timeAgo(c.created_at)}</span>
-    </div>
-    <div class="complaint-desc">${c.description}</div>`;
-
-  if (c.image_key) {
-    const img = document.createElement('img');
-    // On AWS the API returns a short-lived pre-signed S3 link (imageUrl).
-    img.src = c.imageUrl || `${COMPLAINT}/api/complaints/uploads/file/${c.image_key}`;
-    el.appendChild(img);
+async function loadDetail(id) {
+  $('detail').innerHTML = '<p class="loading">Loading complaint</p>';
+  $('crumb-ref').textContent = '';
+  let c;
+  try { c = await api(COMPLAINT, `/api/complaints/${encodeURIComponent(id)}`); } catch (err) {
+    $('detail').innerHTML = `<p class="empty">${esc(err.message)}</p>`;
+    return;
   }
+  $('crumb-ref').textContent = c.reference_no;
 
-  const actions = document.createElement('div');
-  actions.className = 'complaint-actions';
+  const urls = photoUrls(c);
+  const plates = urls.length ? `<h2 class="section-label">Evidence</h2><div class="plates">${urls.map((u, i) =>
+    `<figure class="plate"><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Photo ${i + 1} for ${esc(c.reference_no)}" loading="lazy"></a>
+     <figcaption>Photo ${i + 1} of ${urls.length}</figcaption></figure>`).join('')}</div>` : '';
 
-  // Admin: assign/reassign
-  if (user.role === 'ADMIN' && ['SUBMITTED', 'ASSIGNED', 'IN_PROGRESS'].includes(c.status)) {
-    const select = document.createElement('select');
-    select.innerHTML = '<option value="">Assign to…</option>' +
-      staffList.map((s) => `<option value="${s.id}">${s.fullName}</option>`).join('');
-    const go = document.createElement('button');
-    go.textContent = 'Assign'; go.className = 'btn-sm btn-primary';
-    go.onclick = async () => {
-      if (!select.value) return;
-      setBtnLoading(go, true);
-      await act(() => api(COMPLAINT, `/api/complaints/${c.id}/assign`, {
-        method: 'PATCH', body: JSON.stringify({ staffId: select.value }),
-      }), el);
-      setBtnLoading(go, false);
+  const timeline = c.history.map((h) => `<li>
+      <time datetime="${esc(h.changed_at)}">${fmtDateTime(h.changed_at)}</time>
+      <div><div class="t-what">${h.from_status ? `${esc(STATUS_LABEL[h.to_status])}` : 'Submitted'}</div>
+        <div class="t-who">${esc(actor(h.changed_by, h.to_status))}</div>
+        ${h.note ? `<p class="t-note">${esc(h.note)}</p>` : ''}</div>
+    </li>`).join('');
+
+  const notes = c.notes.length ? `<ol class="notes">${c.notes.map((n) => `<li>
+      <p>${esc(n.note)}</p>
+      <span class="n-meta">${esc(n.author_id === user.id ? 'You' : personName(n.author_id) || 'Staff')}, ${fmtDateTime(n.created_at)}</span>
+      ${n.is_resolution ? '<span class="n-resolution">Resolution</span>' : ''}
+    </li>`).join('')}</ol>` : '<p class="row-meta">No notes yet.</p>';
+
+  const canNote = user.role === 'ADMIN' || (user.role === 'STAFF' && c.assigned_staff_id === user.id);
+  const noteForm = canNote && c.status !== 'CLOSED' ? `<form id="form-note" class="stack-form">
+      <textarea id="note-text" rows="3" placeholder="Progress note, visible to the student"></textarea>
+      <div><button type="submit" class="btn btn-quiet">Add note</button></div></form>` : '';
+
+  let assigned = 'Not yet';
+  if (c.assigned_staff_id) {
+    assigned = c.assigned_staff_id === user.id ? 'You' : personName(c.assigned_staff_id) || 'A staff member';
+  }
+  const fact = (k, v) => (v ? `<div class="fact"><dt>${k}</dt><dd>${esc(v)}</dd></div>` : '');
+
+  $('detail').innerHTML = `<div class="detail">
+    <article>
+      <header class="detail-head">${statusTag(c.status)}<h1 class="detail-title">${esc(c.title)}</h1></header>
+      <p class="detail-body">${esc(c.description)}</p>
+      ${plates}
+      <h2 class="section-label">History</h2>
+      <ol class="timeline">${timeline}</ol>
+      <h2 class="section-label">Notes</h2>
+      ${notes}
+      ${noteForm}
+    </article>
+    <aside class="facts">
+      <dl>
+        ${fact('Reference', c.reference_no)}
+        ${fact('Category', nameOf(categories, c.category_id))}
+        ${fact('Location', nameOf(locations, c.location_id))}
+        ${fact('Submitted', fmtDate(c.created_at))}
+        ${fact('Assigned to', assigned)}
+        ${fact('Resolved', c.resolved_at && fmtDate(c.resolved_at))}
+        ${fact('Closed', c.closed_at && fmtDate(c.closed_at))}
+      </dl>
+      <div class="actions" id="actions"></div>
+    </aside>
+  </div>`;
+
+  if ($('form-note')) {
+    $('form-note').onsubmit = (e) => {
+      e.preventDefault();
+      const note = $('note-text').value.trim();
+      if (!note) { $('note-text').focus(); return; }
+      busy(e.submitter || $('form-note').querySelector('button'), 'Saving', () =>
+        api(COMPLAINT, `/api/complaints/${c.id}/notes`, { method: 'POST', body: JSON.stringify({ note }) }))
+        .then(() => { toast('Note added', 'ok'); loadDetail(c.id); })
+        .catch((err) => toast(err.message, 'err'));
     };
-    actions.append(select, go);
+  }
+  renderActions(c);
+}
+
+function renderActions(c) {
+  const box = $('actions');
+  const parts = [];
+
+  if (user.role === 'ADMIN' && ['SUBMITTED', 'ASSIGNED', 'IN_PROGRESS'].includes(c.status)) {
+    const staff = people.filter((p) => p.role === 'STAFF' && p.isActive && p.id !== c.assigned_staff_id);
+    parts.push(`<p class="action-label">${c.assigned_staff_id ? 'Reassign' : 'Assign'}</p>
+      <select id="act-staff"><option value="">Choose a staff member</option>${staff.map((s) => `<option value="${s.id}">${esc(s.fullName)}</option>`).join('')}</select>
+      <button type="button" class="btn btn-ink" id="act-assign">${c.assigned_staff_id ? 'Reassign' : 'Assign'}</button>`);
+  }
+  if (user.role === 'STAFF' && c.assigned_staff_id === user.id && c.status === 'ASSIGNED') {
+    parts.push('<p class="action-label">Your next step</p><button type="button" class="btn btn-ink" data-to="IN_PROGRESS">Start work</button>');
+  }
+  if (user.role === 'STAFF' && c.assigned_staff_id === user.id && c.status === 'IN_PROGRESS') {
+    parts.push(`<p class="action-label">Resolve</p>
+      <textarea id="act-note" rows="4" placeholder="How was it fixed? Required, and visible to the student."></textarea>
+      <button type="button" class="btn btn-ink" data-to="RESOLVED">Mark resolved</button>`);
+  }
+  if (c.status === 'RESOLVED' && (user.role === 'ADMIN' || c.student_id === user.id)) {
+    parts.push(`<p class="action-label">${user.role === 'STUDENT' ? 'Is it fixed?' : 'Close'}</p>
+      <button type="button" class="btn btn-accent" data-to="CLOSED">${user.role === 'STUDENT' ? 'Confirm fix and close' : 'Close complaint'}</button>`);
   }
 
-  // Status transition buttons
-  const btnLabels = { IN_PROGRESS: 'Start Work', RESOLVED: 'Mark Resolved', CLOSED: 'Close' };
-  nextActions(c).forEach((status) => {
-    const btn = document.createElement('button');
-    btn.className = 'btn-sm btn-primary';
-    btn.textContent = btnLabels[status];
-    btn.onclick = async () => {
+  if (!parts.length) { box.remove(); return; }
+  box.innerHTML = parts.join('');
+
+  if ($('act-assign')) {
+    $('act-assign').onclick = (e) => {
+      const staffId = $('act-staff').value;
+      if (!staffId) { $('act-staff').focus(); return; }
+      busy(e.currentTarget, 'Assigning', () =>
+        api(COMPLAINT, `/api/complaints/${c.id}/assign`, { method: 'PATCH', body: JSON.stringify({ staffId }) }))
+        .then(() => { toast(`Assigned to ${personName(staffId)}`, 'ok'); loadDetail(c.id); refreshNotificationCount(); })
+        .catch((err) => toast(err.message, 'err'));
+    };
+  }
+  box.querySelectorAll('[data-to]').forEach((btn) => {
+    btn.onclick = () => {
+      const status = btn.dataset.to;
       let note = null;
       if (status === 'RESOLVED') {
-        note = await askNote();
-        if (!note) return;
+        note = $('act-note').value.trim();
+        if (!note) { $('act-note').focus(); toast('A resolution note is required', 'err'); return; }
       }
-      setBtnLoading(btn, true);
-      await act(() => api(COMPLAINT, `/api/complaints/${c.id}/status`, {
-        method: 'PATCH', body: JSON.stringify({ status, note }),
-      }), el);
+      busy(btn, 'Saving', () =>
+        api(COMPLAINT, `/api/complaints/${c.id}/status`, { method: 'PATCH', body: JSON.stringify({ status, note }) }))
+        .then(() => { toast(`Marked ${STATUS_LABEL[status].toLowerCase()}`, 'ok'); loadDetail(c.id); refreshNotificationCount(); })
+        .catch((err) => toast(err.message, 'err'));
     };
-    actions.appendChild(btn);
   });
-
-  if (actions.children.length) el.appendChild(actions);
-  return el;
 }
 
-async function act(fn, el) {
-  try {
-    await fn();
-    toast('Updated successfully', 'success');
-    loadComplaints();
-    loadNotifications();
-    if (user.role === 'ADMIN') loadStats();
-  } catch (err) {
-    toast(err.message, 'error');
-    const p = document.createElement('p');
-    p.className = 'error'; p.textContent = err.message;
-    el.appendChild(p);
+// ── New complaint (FR-03, FR-04) ─────────────────────────────────
+function resetCompose() {
+  show('form-new', true);
+  document.querySelector('.compose').classList.remove('hidden');
+  show('new-done', false);
+  $('new-error').textContent = '';
+  renderPhotos();
+}
+
+function renderPhotos() {
+  $('evidence-list').innerHTML = photos.map((f, i) => `<li>
+      <span><span class="e-name">${esc(f.name)}</span><span class="e-size">${fmtBytes(f.size)}</span></span>
+      <button type="button" class="btn-link" data-remove="${i}">Remove</button></li>`).join('');
+  $('evidence-drop').classList.toggle('full', photos.length >= MAX_PHOTOS);
+  $('evidence-drop').querySelector('span').textContent =
+    photos.length >= MAX_PHOTOS ? 'Three photos attached' : photos.length ? 'Add another photo' : 'Choose photos';
+  $('evidence-list').querySelectorAll('[data-remove]').forEach((b) => {
+    b.onclick = () => { photos.splice(Number(b.dataset.remove), 1); renderPhotos(); };
+  });
+}
+
+$('f-photos').onchange = (e) => {
+  $('new-error').textContent = '';
+  for (const f of e.target.files) {
+    if (photos.length >= MAX_PHOTOS) { $('new-error').textContent = 'You can attach up to three photos.'; break; }
+    if (!PHOTO_TYPES.includes(f.type)) { $('new-error').textContent = `${f.name} is not a JPEG or PNG image.`; continue; }
+    if (f.size > MAX_PHOTO_BYTES) { $('new-error').textContent = `${f.name} is larger than 5 MB.`; continue; }
+    photos.push(f);
   }
-}
+  e.target.value = '';
+  renderPhotos();
+};
 
-// ── Admin statistics ─────────────────────────────────────────────
-async function loadStats() {
-  try {
-    const s = await api(COMPLAINT, '/api/stats/summary');
-
-    const statusCards = s.byStatus.map((r) => `
-      <div class="stat-card s-${r.status}">
-        <div class="stat-label">${r.status.replace('_', ' ')}</div>
-        <div class="stat-value">${r.count}</div>
-      </div>`).join('');
-
-    const categoryRows = s.byCategory.map((r) => `
-      <tr><td>${r.name}</td><td style="font-weight:600;text-align:right">${r.count}</td></tr>`).join('');
-
-    $('stats').innerHTML = `
-      <div class="stats-section">
-        <div class="stats-section-title">By Status</div>
-        <div class="stats-grid">${statusCards}</div>
-      </div>
-      <div class="stats-section">
-        <div class="stats-section-title">By Category</div>
-        <div class="table-card">
-          <table>
-            <thead><tr><th>Category</th><th style="text-align:right">Count</th></tr></thead>
-            <tbody>${categoryRows}</tbody>
-          </table>
-        </div>
-      </div>
-      <div class="stats-footer">
-        ⏱ Average resolution time:
-        <strong>${s.avgResolutionHours ?? 'n/a'}</strong>
-        ${s.avgResolutionHours != null ? 'hours' : ''}
-      </div>`;
-  } catch (err) {
-    $('stats').innerHTML = `<p class="error">${err.message}</p>`;
+$('form-new').onsubmit = (e) => {
+  e.preventDefault();
+  $('new-error').textContent = '';
+  const title = $('f-title').value.trim();
+  const description = $('f-description').value.trim();
+  if (!title || !description) {
+    $('new-error').textContent = 'A title and a description are required.';
+    return;
   }
-}
+  busy($('btn-submit'), photos.length ? 'Uploading photos' : 'Submitting', async () => {
+    // Each photo goes straight from the browser to S3 with a pre-signed URL.
+    const imageKeys = [];
+    for (const file of photos) {
+      const { key, uploadUrl } = await api(COMPLAINT, '/api/complaints/uploads', {
+        method: 'POST', body: JSON.stringify({ contentType: file.type, size: file.size }),
+      });
+      const put = await fetch(uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': file.type } });
+      if (!put.ok) throw new Error(`Uploading ${file.name} failed`);
+      imageKeys.push(key);
+    }
+    const c = await api(COMPLAINT, '/api/complaints', {
+      method: 'POST',
+      body: JSON.stringify({
+        categoryId: Number($('f-category').value), locationId: Number($('f-location').value),
+        title, description, imageKeys,
+      }),
+    });
+    photos = [];
+    $('form-new').reset();
+    renderPhotos();
+    document.querySelector('.compose').classList.add('hidden');
+    $('new-done').innerHTML = `<p class="kicker">Received</p>
+      <p class="receipt-ref">${esc(c.reference_no)}</p>
+      <p>Your complaint has been recorded. Keep this reference number. You will be notified as soon as it is assigned to a member of staff.</p>
+      <a class="btn btn-ink" href="#/complaint/${esc(c.id)}">View complaint</a>
+      <button type="button" class="btn btn-quiet" id="btn-another">Report another</button>`;
+    show('new-done', true);
+    $('btn-another').onclick = resetCompose;
+    toast(`Submitted ${c.reference_no}`, 'ok');
+    setTimeout(refreshNotificationCount, 4000);
+  }).catch((err) => { $('new-error').textContent = err.message; });
+};
 
-// ── Notifications ────────────────────────────────────────────────
-async function loadNotifications() {
+// ── Notifications (FR-07, FR-13) ─────────────────────────────────
+async function refreshNotificationCount() {
+  if (!token) return;
   try {
     const items = await api(NOTIFICATION, '/api/notifications');
-
-    // Update nav badge
     const unread = items.filter((n) => !n.is_read).length;
-    const badge  = $('notif-badge');
-    badge.textContent = unread;
-    badge.classList.toggle('hidden', unread === 0);
-
-    if (!items.length) {
-      $('notifications').innerHTML =
-        '<div class="empty-state"><span class="empty-icon">🔔</span><p>No notifications yet.</p></div>';
-      return;
-    }
-
-    $('notifications').innerHTML = '';
-    items.forEach((n) => {
-      const d = document.createElement('div');
-      d.className = `notif${n.is_read ? '' : ' unread'}`;
-
-      const dot = document.createElement('div');
-      dot.className = n.is_read ? 'notif-spacer' : 'notif-dot';
-
-      const content = document.createElement('div');
-      content.className = 'notif-content';
-      content.innerHTML =
-        `<div class="notif-msg">${n.message}</div>` +
-        `<div class="notif-time">${timeAgo(n.created_at)}</div>`;
-
-      d.append(dot, content);
-
-      if (!n.is_read) {
-        const b = document.createElement('button');
-        b.textContent = 'Mark read';
-        b.className = 'btn-sm btn-ghost';
-        b.onclick = async () => {
-          await api(NOTIFICATION, `/api/notifications/${n.id}/read`, { method: 'PATCH' });
-          loadNotifications();
-        };
-        d.appendChild(b);
-      }
-
-      $('notifications').appendChild(d);
-    });
-  } catch (err) {
-    $('notifications').innerHTML = `<p class="error">${err.message}</p>`;
-  }
+    $('notif-count').textContent = unread ? String(unread) : '';
+    return items;
+  } catch { return null; }
 }
 
-render();
+async function loadNotifications() {
+  $('notifications').innerHTML = '<li class="loading">Loading notifications</li>';
+  const items = await refreshNotificationCount();
+  if (!items) { $('notifications').innerHTML = '<li class="empty">Could not load notifications.</li>'; return; }
+  show('btn-read-all', items.some((n) => !n.is_read));
+  if (!items.length) { $('notifications').innerHTML = '<li class="empty">Nothing yet. Updates on your complaints will appear here.</li>'; return; }
+  $('notifications').innerHTML = items.map((n) => `<li class="notice${n.is_read ? '' : ' unread'}">
+      <time datetime="${esc(n.created_at)}" title="${esc(fmtDateTime(n.created_at))}">${timeAgo(n.created_at)}</time>
+      <p>${n.is_read ? '' : '<span class="new-label">New</span>'}${esc(n.message)}</p>
+      <span class="notice-links">${n.complaint_id ? `<a class="btn-link" href="#/complaint/${esc(n.complaint_id)}">Open</a>` : ''}
+        ${n.is_read ? '' : `<button type="button" class="btn-link" data-read="${esc(n.id)}">Mark read</button>`}</span>
+    </li>`).join('');
+  $('notifications').querySelectorAll('[data-read]').forEach((b) => {
+    b.onclick = async () => {
+      await api(NOTIFICATION, `/api/notifications/${b.dataset.read}/read`, { method: 'PATCH' }).catch(() => {});
+      loadNotifications();
+    };
+  });
+}
+
+$('btn-read-all').onclick = (e) => busy(e.currentTarget, 'Marking', async () => {
+  const items = await api(NOTIFICATION, '/api/notifications');
+  await Promise.all(items.filter((n) => !n.is_read)
+    .map((n) => api(NOTIFICATION, `/api/notifications/${n.id}/read`, { method: 'PATCH' })));
+}).then(loadNotifications).catch((err) => toast(err.message, 'err'));
+
+// ── Overview (FR-17, FR-18) ──────────────────────────────────────
+async function loadOverview() {
+  $('stats').innerHTML = '<p class="loading">Loading figures</p>';
+  try {
+    const s = await api(COMPLAINT, '/api/stats/summary');
+    const count = (st) => Number((s.byStatus.find((r) => r.status === st) || {}).count || 0);
+    const figures = Object.keys(STATUS_LABEL).map((st) =>
+      `<div class="figure"><span class="f-num">${count(st)}</span>${statusTag(st)}</div>`).join('');
+    const max = Math.max(1, ...s.byCategory.map((r) => Number(r.count)));
+    const bars = s.byCategory.length ? s.byCategory.map((r) => `<li>
+        <span>${esc(r.name)}</span>
+        <span class="bar"><span style="width:${(Number(r.count) / max) * 100}%"></span></span>
+        <span class="b-count">${Number(r.count)}</span></li>`).join('') : '<li class="empty">No complaints yet.</li>';
+    const avg = s.avgResolutionHours;
+    $('stats').innerHTML = `<div class="figures">${figures}</div>
+      <div class="overview-grid">
+        <section><h2 class="block-title">By category</h2><ol class="bars">${bars}</ol></section>
+        <section class="metric"><h2 class="block-title">Average time to resolve</h2>
+          ${avg != null ? `<span class="m-num">${esc(avg)}</span><span class="m-unit">hours</span>` : '<span class="m-unit">No resolved complaints yet</span>'}
+          <p>Measured from submission to the resolution note.</p></section>
+      </div>`;
+  } catch (err) {
+    $('stats').innerHTML = `<p class="empty">${esc(err.message)}</p>`;
+  }
+  loadOverdue();
+}
+
+async function loadOverdue() {
+  const days = Number($('overdue-days').value || 3);
+  $('overdue').innerHTML = '<li class="loading">Loading</li>';
+  try {
+    const rows = await api(COMPLAINT, `/api/stats/overdue?days=${days}`);
+    $('overdue').innerHTML = rows.length
+      ? rows.map((c) => ledgerRow(c, `Open ${daysOpen(c.created_at)} days`)).join('')
+      : `<li class="empty">Nothing has been waiting more than ${days} ${days === 1 ? 'day' : 'days'}.</li>`;
+  } catch (err) {
+    $('overdue').innerHTML = `<li class="empty">${esc(err.message)}</li>`;
+  }
+}
+$('form-overdue').onsubmit = (e) => { e.preventDefault(); loadOverdue(); };
+
+// ── People (FR-16) ───────────────────────────────────────────────
+async function renderPeople() {
+  await loadPeople();
+  const tbody = $('people-table').querySelector('tbody');
+  tbody.innerHTML = people.map((p) => {
+    const self = p.id === user.id;
+    return `<tr class="${p.isActive ? '' : 'inactive'}">
+      <td class="t-name">${esc(p.fullName)}${self ? ' <span class="row-meta">(you)</span>' : ''}</td>
+      <td class="t-email">${esc(p.email)}</td>
+      <td><select data-role="${esc(p.id)}" ${self ? 'disabled' : ''}>
+        ${Object.keys(ROLE_LABEL).map((r) => `<option value="${r}" ${r === p.role ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}
+      </select></td>
+      <td class="${p.isActive ? 'state-on' : 'state-off'}">${p.isActive ? 'Active' : 'Deactivated'}</td>
+      <td>${self ? '' : `<button type="button" class="btn-link" data-active="${esc(p.id)}" data-to="${!p.isActive}">${p.isActive ? 'Deactivate' : 'Reactivate'}</button>`}</td>
+    </tr>`;
+  }).join('');
+
+  tbody.querySelectorAll('[data-role]').forEach((sel) => {
+    sel.onchange = () => updatePerson(sel.dataset.role, { role: sel.value }, 'Role updated');
+  });
+  tbody.querySelectorAll('[data-active]').forEach((b) => {
+    b.onclick = () => updatePerson(b.dataset.active, { isActive: b.dataset.to === 'true' },
+      b.dataset.to === 'true' ? 'Account reactivated' : 'Account deactivated');
+  });
+}
+
+function updatePerson(id, body, message) {
+  api(AUTH, `/api/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) })
+    .then(() => toast(message, 'ok'))
+    .catch((err) => toast(err.message, 'err'))
+    .finally(renderPeople);
+}
+
+$('form-person').onsubmit = (e) => {
+  e.preventDefault();
+  $('person-error').textContent = '';
+  const btn = $('form-person').querySelector('button');
+  busy(btn, 'Creating', () => api(AUTH, '/api/users', {
+    method: 'POST',
+    body: JSON.stringify({
+      fullName: $('p-name').value.trim(), email: $('p-email').value.trim(),
+      password: $('p-password').value, role: $('p-role').value,
+    }),
+  })).then((p) => {
+    toast(`Created ${p.fullName}`, 'ok');
+    $('form-person').reset();
+    renderPeople();
+  }).catch((err) => { $('person-error').textContent = err.message; });
+};
+
+// ── Categories and locations (FR-20) ─────────────────────────────
+async function loadCatalogue() {
+  await loadReference();
+  const item = (table, x, sub) => `<li class="${x.is_active ? '' : 'off'}">
+      <span><span class="c-name">${esc(x.name)}</span>${sub ? `<span class="c-sub">${esc(sub)}</span>` : ''}</span>
+      <button type="button" class="btn-link" data-table="${table}" data-id="${x.id}" data-to="${!x.is_active}">${x.is_active ? 'Retire' : 'Restore'}</button>
+    </li>`;
+  $('cat-list').innerHTML = categories.map((c) => item('categories', c)).join('');
+  $('loc-list').innerHTML = locations.map((l) => item('locations', l, [l.building, l.location_type].filter(Boolean).join(', '))).join('');
+  document.querySelectorAll('#view-catalogue [data-table]').forEach((b) => {
+    b.onclick = () => api(COMPLAINT, `/api/${b.dataset.table}/${b.dataset.id}`, {
+      method: 'PATCH', body: JSON.stringify({ isActive: b.dataset.to === 'true' }),
+    }).then(() => toast(b.dataset.to === 'true' ? 'Restored' : 'Retired. It no longer appears on the complaint form.', 'ok'))
+      .catch((err) => toast(err.message, 'err'))
+      .finally(loadCatalogue);
+  });
+}
+
+function addReference(table, body, form) {
+  return api(COMPLAINT, `/api/${table}`, { method: 'POST', body: JSON.stringify(body) })
+    .then((x) => { toast(`Added ${x.name}`, 'ok'); form.reset(); loadCatalogue(); })
+    .catch((err) => toast(err.message, 'err'));
+}
+$('form-category').onsubmit = (e) => {
+  e.preventDefault();
+  addReference('categories', { name: $('cat-name').value.trim() }, e.target);
+};
+$('form-location').onsubmit = (e) => {
+  e.preventDefault();
+  addReference('locations', {
+    name: $('loc-name').value.trim(), building: $('loc-building').value.trim(), locationType: $('loc-type').value.trim(),
+  }, e.target);
+};
+
+// ── Start ────────────────────────────────────────────────────────
+(async () => {
+  if (token && user) await afterSignIn();
+  else paintChrome();
+  route();
+})();
