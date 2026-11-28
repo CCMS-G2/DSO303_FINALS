@@ -433,15 +433,42 @@ function renderPhotos() {
   });
 }
 
-$('f-photos').onchange = (e) => {
+// Phone photos are often 3-8 MB. Scale them down in the browser before upload
+// (longest side 1600 px, JPEG): uploads and page loads get much faster, and
+// large camera photos fit under the 5 MB limit. Small files are kept as they are.
+const SHRINK_ABOVE_BYTES = 400 * 1024;
+const MAX_SIDE_PX = 1600;
+
+async function shrinkPhoto(file) {
+  if (file.size <= SHRINK_ABOVE_BYTES || typeof createImageBitmap !== 'function') return file;
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, MAX_SIDE_PX / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    if (!blob || blob.size >= file.size) return file;
+    return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+  } catch {
+    return file; // the browser could not decode it; the size check below still applies
+  }
+}
+
+$('f-photos').onchange = async (e) => {
   $('new-error').textContent = '';
-  for (const f of e.target.files) {
+  const chosen = [...e.target.files];
+  e.target.value = '';
+  $('evidence-drop').querySelector('span').textContent = 'Preparing photos';
+  for (const original of chosen) {
     if (photos.length >= MAX_PHOTOS) { $('new-error').textContent = 'You can attach up to three photos.'; break; }
-    if (!PHOTO_TYPES.includes(f.type)) { $('new-error').textContent = `${f.name} is not a JPEG or PNG image.`; continue; }
-    if (f.size > MAX_PHOTO_BYTES) { $('new-error').textContent = `${f.name} is larger than 5 MB.`; continue; }
+    if (!PHOTO_TYPES.includes(original.type)) { $('new-error').textContent = `${original.name} is not a JPEG or PNG image.`; continue; }
+    const f = await shrinkPhoto(original);
+    if (f.size > MAX_PHOTO_BYTES) { $('new-error').textContent = `${original.name} is larger than 5 MB.`; continue; }
     photos.push(f);
   }
-  e.target.value = '';
   renderPhotos();
 };
 
