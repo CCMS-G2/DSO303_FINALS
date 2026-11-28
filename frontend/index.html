@@ -3,170 +3,271 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CCMS — Campus Complaint Management System</title>
+<title>CCMS · Campus Complaint Management</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Public+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 
-<!-- ── Sticky header ── -->
-<header id="app-header">
-  <div class="header-left">
-    <div class="logo-mark">CC</div>
-    <div>
-      <div class="brand-name">CCMS</div>
-      <div class="brand-tagline">Campus Complaint Management</div>
-    </div>
+<!-- Masthead -->
+<header class="masthead">
+  <div class="wrap masthead-row">
+    <a href="#/complaints" class="wordmark">
+      <span class="wordmark-name">CCMS</span>
+      <span class="wordmark-sub">Campus Complaint Management</span>
+    </a>
+    <div id="whoami" class="whoami"></div>
   </div>
-  <div id="whoami"></div>
+  <nav id="app-nav" class="wrap nav hidden" aria-label="Main">
+    <a href="#/complaints" data-route="complaints" id="nav-complaints">Complaints</a>
+    <a href="#/new" data-route="new" id="nav-new">New complaint</a>
+    <a href="#/notifications" data-route="notifications" id="nav-notifications">Notifications<span id="notif-count" class="nav-count"></span></a>
+    <a href="#/overview" data-route="overview" id="nav-overview">Overview</a>
+    <a href="#/people" data-route="people" id="nav-people">People</a>
+    <a href="#/catalogue" data-route="catalogue" id="nav-catalogue">Categories &amp; locations</a>
+  </nav>
 </header>
 
-<!-- ── Navigation tabs (shown after login) ── -->
-<nav id="app-nav" class="hidden">
-  <button class="nav-btn" data-target="view-list" id="nav-list">
-    📋 Complaints
-  </button>
-  <button class="nav-btn" data-target="view-submit" id="nav-submit">
-    ➕ New Complaint
-  </button>
-  <button class="nav-btn" data-target="view-notifications" id="nav-notifications">
-    🔔 Notifications
-    <span id="notif-badge" class="nav-badge hidden"></span>
-  </button>
-  <button class="nav-btn" data-target="view-stats" id="nav-stats">
-    📊 Statistics
-  </button>
-</nav>
+<main class="wrap" id="app-main">
 
-<main id="app-main">
-
-  <!-- ── Login ── -->
-  <div id="view-login" class="auth-wrap">
-    <div class="auth-card">
-      <div class="auth-header">
-        <div class="auth-logo">CC</div>
-        <h1>Welcome back</h1>
-        <p>Sign in to your CCMS account</p>
-      </div>
-      <label>Email address
-        <input id="login-email" type="email" value="student@ccms.edu">
-      </label>
-      <label>Password
-        <input id="login-password" type="password" value="Password123!">
-      </label>
-      <button id="btn-login" class="btn-primary btn-full">Sign in</button>
-      <div class="auth-hint">
-        Seeded accounts — all use <code>Password123!</code><br>
-        <code>student@ccms.edu</code> &middot; <code>staff@ccms.edu</code> &middot; <code>admin@ccms.edu</code>
-      </div>
-      <p id="login-error" class="error"></p>
-      <p class="auth-footer">New student? <a href="#" id="link-signup">Create an account</a></p>
+  <!-- Sign in -->
+  <section id="view-login" class="auth">
+    <div class="auth-intro">
+      <p class="kicker">College of Science and Technology</p>
+      <h1 class="display">Report it once.<br>See it through to <em>resolved</em>.</h1>
+      <p class="lede">One place for every campus facility problem, from a dead Wi-Fi access point to a leaking tap. Each report gets a reference number, an owner and a visible history.</p>
+      <ol class="lifecycle" aria-label="Complaint lifecycle">
+        <li>Submitted</li><li>Assigned</li><li>In progress</li><li>Resolved</li><li>Closed</li>
+      </ol>
     </div>
-  </div>
-
-  <!-- ── Sign up ── -->
-  <div id="view-signup" class="auth-wrap hidden">
-    <div class="auth-card">
-      <div class="auth-header">
-        <div class="auth-logo">CC</div>
-        <h1>Create account</h1>
-        <p>Student accounts only. Staff are created by an admin.</p>
+    <div class="auth-panel">
+      <h2>Sign in</h2>
+      <form id="form-login" novalidate>
+        <label>Email address <input id="login-email" type="email" autocomplete="username" value="student@ccms.edu" required></label>
+        <label>Password <input id="login-password" type="password" autocomplete="current-password" value="Password123!" required></label>
+        <button type="submit" class="btn btn-ink btn-block" id="btn-login">Sign in</button>
+        <p id="login-error" class="form-error" role="alert"></p>
+      </form>
+      <div class="demo-accounts">
+        <p class="demo-title">Demo accounts <span>password Password123!</span></p>
+        <button type="button" class="demo-pick" data-email="student@ccms.edu">Student<span>student@ccms.edu</span></button>
+        <button type="button" class="demo-pick" data-email="staff@ccms.edu">Staff<span>staff@ccms.edu</span></button>
+        <button type="button" class="demo-pick" data-email="admin@ccms.edu">Administrator<span>admin@ccms.edu</span></button>
       </div>
-      <label>Full name
-        <input id="signup-name" type="text" placeholder="Your full name">
-      </label>
-      <label>Email address
-        <input id="signup-email" type="email" placeholder="your@email.com">
-      </label>
-      <label>Password
-        <input id="signup-password" type="password" placeholder="At least 8 characters">
-      </label>
-      <button id="btn-signup" class="btn-primary btn-full">Create account</button>
-      <p id="signup-error" class="error"></p>
-      <p class="auth-footer"><a href="#" id="link-signin">← Back to sign in</a></p>
+      <p class="auth-switch">New student? <a href="#/register">Create an account</a></p>
     </div>
-  </div>
+  </section>
 
-  <!-- ── Submit complaint (students only) ── -->
-  <section id="view-submit" class="hidden">
-    <div class="page-header">
+  <!-- Register -->
+  <section id="view-register" class="auth hidden">
+    <div class="auth-intro">
+      <p class="kicker">Student registration</p>
+      <h1 class="display">Use your <em>college</em> email address.</h1>
+      <p class="lede">Student accounts are created here. Staff and administrator accounts are created by an administrator.</p>
+    </div>
+    <div class="auth-panel">
+      <h2>Create account</h2>
+      <form id="form-register" novalidate>
+        <label>Full name <input id="reg-name" type="text" autocomplete="name" required></label>
+        <label>College email <input id="reg-email" type="email" autocomplete="email" required></label>
+        <label>Password <input id="reg-password" type="password" autocomplete="new-password" minlength="8" required>
+          <span class="field-hint">At least 8 characters</span></label>
+        <button type="submit" class="btn btn-ink btn-block" id="btn-register">Create account</button>
+        <p id="register-error" class="form-error" role="alert"></p>
+      </form>
+      <p class="auth-switch">Already registered? <a href="#/login">Sign in</a></p>
+    </div>
+  </section>
+
+  <!-- Complaint list -->
+  <section id="view-complaints" class="hidden">
+    <header class="page-head">
       <div>
-        <h2>Submit a Complaint</h2>
-        <p class="page-sub">Report an issue on campus and we'll get it resolved.</p>
+        <p class="kicker" id="list-kicker"></p>
+        <h1 class="page-title" id="list-title">Complaints</h1>
       </div>
-    </div>
-    <div class="card">
-      <div class="form-grid">
-        <label>Category <select id="f-category"></select></label>
-        <label>Location <select id="f-location"></select></label>
+      <button type="button" class="btn btn-quiet" id="btn-refresh">Refresh</button>
+    </header>
+    <form id="filters" class="filters">
+      <label>Status
+        <select name="status">
+          <option value="">All</option>
+          <option value="SUBMITTED">Submitted</option>
+          <option value="ASSIGNED">Assigned</option>
+          <option value="IN_PROGRESS">In progress</option>
+          <option value="RESOLVED">Resolved</option>
+          <option value="CLOSED">Closed</option>
+        </select>
+      </label>
+      <label class="admin-only">Category <select name="category"><option value="">All</option></select></label>
+      <label class="admin-only">Location <select name="location"><option value="">All</option></select></label>
+      <label class="admin-only">Staff <select name="staff"><option value="">Anyone</option></select></label>
+      <label class="admin-only">From <input type="date" name="from"></label>
+      <label class="admin-only">To <input type="date" name="to"></label>
+      <button type="reset" class="btn btn-link">Clear</button>
+    </form>
+    <p class="list-summary" id="list-summary"></p>
+    <ol class="ledger" id="list"></ol>
+  </section>
+
+  <!-- Complaint detail -->
+  <section id="view-detail" class="hidden">
+    <p class="crumb"><a href="#/complaints">Complaints</a> <span>/</span> <span id="crumb-ref"></span></p>
+    <div id="detail"></div>
+  </section>
+
+  <!-- New complaint -->
+  <section id="view-new" class="hidden">
+    <header class="page-head">
+      <div>
+        <p class="kicker">Report a problem</p>
+        <h1 class="page-title">New complaint</h1>
       </div>
-      <label>Title
-        <input id="f-title" placeholder="e.g. Wi-Fi down in Room 204">
-      </label>
-      <label>Description
-        <textarea id="f-description" rows="4" placeholder="Describe the issue in as much detail as possible..."></textarea>
-      </label>
-      <label>Photo (optional)
-        <div class="upload-area">
-          <input id="f-photo" type="file" accept="image/*">
-          <div class="upload-label">
-            <span class="upload-icon">📎</span>
-            Click to attach a photo
-            <div class="upload-hint">JPG, PNG, WEBP</div>
-          </div>
+    </header>
+    <div class="compose">
+      <form id="form-new" class="compose-form" novalidate>
+        <div class="field-row">
+          <label>Category <select id="f-category" required></select></label>
+          <label>Location <select id="f-location" required></select></label>
         </div>
-      </label>
-      <div class="form-actions">
-        <button id="btn-submit" class="btn-primary">Submit complaint</button>
-        <div id="submit-msg"></div>
-      </div>
+        <label>Title <input id="f-title" maxlength="200" placeholder="Wi-Fi down in Room 204" required></label>
+        <label>Description
+          <textarea id="f-description" rows="6" placeholder="What is wrong, since when, and anything that helps staff find it." required></textarea>
+        </label>
+        <div class="evidence">
+          <p class="field-label">Photos <span class="field-hint">Optional. Up to 3 images, JPEG or PNG, 5 MB each.</span></p>
+          <label class="evidence-drop" id="evidence-drop">
+            <input id="f-photos" type="file" accept="image/jpeg,image/png" multiple>
+            <span>Choose photos</span>
+          </label>
+          <ol class="evidence-list" id="evidence-list"></ol>
+        </div>
+        <div class="form-foot">
+          <button type="submit" class="btn btn-ink" id="btn-submit">Submit complaint</button>
+          <p id="new-error" class="form-error" role="alert"></p>
+        </div>
+      </form>
+      <aside class="compose-aside">
+        <h2 class="aside-title">What happens next</h2>
+        <ol class="steps">
+          <li><strong>Reference number.</strong> You receive one straight away, for example CMP-2026-000123.</li>
+          <li><strong>Assignment.</strong> An administrator assigns a member of staff.</li>
+          <li><strong>Progress.</strong> Staff start the work and record how it was fixed.</li>
+          <li><strong>Your confirmation.</strong> When it is resolved, you confirm the fix to close it.</li>
+        </ol>
+        <p class="aside-note">You are notified in the app and by email at every step.</p>
+      </aside>
     </div>
+    <div id="new-done" class="receipt hidden"></div>
   </section>
 
-  <!-- ── Complaint list ── -->
-  <section id="view-list" class="hidden">
-    <div class="page-header">
-      <h2 id="list-title">Complaints</h2>
-      <button id="btn-refresh" class="btn-ghost btn-sm">↻ Refresh</button>
-    </div>
-    <div id="list"></div>
-  </section>
-
-  <!-- ── Admin statistics ── -->
-  <section id="view-stats" class="hidden">
-    <div class="page-header">
-      <div>
-        <h2>Statistics</h2>
-        <p class="page-sub">Overview of complaint activity across campus</p>
-      </div>
-    </div>
-    <div id="stats"></div>
-  </section>
-
-  <!-- ── Notifications ── -->
+  <!-- Notifications -->
   <section id="view-notifications" class="hidden">
-    <div class="page-header">
-      <h2>Notifications</h2>
+    <header class="page-head">
+      <div>
+        <p class="kicker">Updates on your complaints</p>
+        <h1 class="page-title">Notifications</h1>
+      </div>
+      <button type="button" class="btn btn-quiet" id="btn-read-all">Mark all as read</button>
+    </header>
+    <ol class="notices" id="notifications"></ol>
+  </section>
+
+  <!-- Overview (admin) -->
+  <section id="view-overview" class="hidden">
+    <header class="page-head">
+      <div>
+        <p class="kicker">Across campus</p>
+        <h1 class="page-title">Overview</h1>
+      </div>
+    </header>
+    <div id="stats"></div>
+    <section class="block">
+      <header class="block-head">
+        <h2>Overdue</h2>
+        <form id="form-overdue" class="inline-form">
+          <label>Unresolved for more than <input type="number" id="overdue-days" min="0" value="3"> days</label>
+          <button type="submit" class="btn btn-quiet">Update</button>
+        </form>
+      </header>
+      <ol class="ledger" id="overdue"></ol>
+    </section>
+  </section>
+
+  <!-- People (admin) -->
+  <section id="view-people" class="hidden">
+    <header class="page-head">
+      <div>
+        <p class="kicker">Accounts and roles</p>
+        <h1 class="page-title">People</h1>
+      </div>
+    </header>
+    <div class="split">
+      <div class="table-wrap">
+        <table class="table" id="people-table">
+          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <aside class="panel">
+        <h2 class="aside-title">Add staff or administrator</h2>
+        <form id="form-person" novalidate>
+          <label>Full name <input id="p-name" required></label>
+          <label>Email <input id="p-email" type="email" required></label>
+          <label>Temporary password <input id="p-password" type="password" minlength="8" required></label>
+          <label>Role
+            <select id="p-role"><option value="STAFF">Staff</option><option value="ADMIN">Administrator</option></select>
+          </label>
+          <button type="submit" class="btn btn-ink btn-block">Create account</button>
+          <p id="person-error" class="form-error" role="alert"></p>
+        </form>
+      </aside>
     </div>
-    <div class="card" id="notifications"></div>
+  </section>
+
+  <!-- Categories and locations (admin) -->
+  <section id="view-catalogue" class="hidden">
+    <header class="page-head">
+      <div>
+        <p class="kicker">Reference lists</p>
+        <h1 class="page-title">Categories &amp; locations</h1>
+      </div>
+    </header>
+    <div class="columns">
+      <section class="block">
+        <h2 class="block-title">Categories</h2>
+        <ul class="catalogue" id="cat-list"></ul>
+        <form id="form-category" class="inline-form">
+          <input id="cat-name" placeholder="New category" required>
+          <button type="submit" class="btn btn-quiet">Add</button>
+        </form>
+      </section>
+      <section class="block">
+        <h2 class="block-title">Locations</h2>
+        <ul class="catalogue" id="loc-list"></ul>
+        <form id="form-location" class="stack-form">
+          <input id="loc-name" placeholder="Name, e.g. Lab 3" required>
+          <div class="field-row">
+            <input id="loc-building" placeholder="Building">
+            <input id="loc-type" placeholder="Type, e.g. LAB">
+          </div>
+          <button type="submit" class="btn btn-quiet">Add location</button>
+        </form>
+      </section>
+    </div>
   </section>
 
 </main>
 
-<!-- ── Resolution note modal ── -->
-<div id="modal-overlay" class="modal-overlay hidden">
-  <div class="modal">
-    <h3>Add Resolution Note</h3>
-    <p>Describe how the issue was resolved. This note is visible to the student.</p>
-    <textarea id="modal-note" rows="4" placeholder="e.g. Replaced the faulty router in Room 204. Wi-Fi is now operational."></textarea>
-    <div class="modal-actions">
-      <button id="modal-cancel" class="btn-ghost">Cancel</button>
-      <button id="modal-confirm" class="btn-primary">Confirm</button>
-    </div>
-  </div>
-</div>
+<footer class="colophon wrap">
+  <span>CCMS</span>
+  <span>DSO303 Cloud Native Solution Design</span>
+</footer>
 
-<!-- ── Toast container ── -->
-<div id="toast-container"></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
 
 <script src="/config.js"></script>
 <script src="/app.js"></script>
