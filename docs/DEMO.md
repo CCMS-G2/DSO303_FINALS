@@ -1,6 +1,29 @@
 # Recording the CCMS demo
 
-A run sheet for the final demo video, following the proposal's six demonstration scenarios.
+## The demo video (1 to 2 minutes)
+
+The video only has to prove that CCMS is deployed and working on AWS. The services themselves are
+explained in the presentation. Record one continuous take, about 90 seconds:
+
+| Time | On screen | Say |
+|---|---|---|
+| 0:00–0:10 | The address bar showing `https://d1m8z0a1mldnmg.cloudfront.net`, sign-in page | "CCMS, live on AWS in Mumbai, served by CloudFront." |
+| 0:10–0:35 | Sign in as Student, New complaint, attach a photo, Submit, the reference number | "A student reports a problem with a photo. The photo goes straight to S3 and the complaint is saved in RDS." |
+| 0:35–0:45 | Notifications page with the new notification | "The notification arrived asynchronously through SQS and Lambda." |
+| 0:45–1:05 | Sign in as Administrator, open the complaint, assign to Sonam Staff, Overview page | "The administrator assigns it and sees campus-wide figures." |
+| 1:05–1:25 | AWS console: ECS cluster with 4 running tasks, then CodePipeline with three green pipelines | "Two services on ECS Fargate across two Availability Zones, deployed automatically by CodePipeline." |
+| 1:25–1:40 | CloudWatch CCMS-Overview dashboard | "Everything is monitored in CloudWatch, with alarms to email." |
+
+Before recording: sign in as the student and click **Mark all as read**; set the dashboard to
+**3h**, **Local timezone**; use a real photo and a realistic title (for example "Wi-Fi down in
+Room 204", category Wi-Fi).
+
+The longer scenarios below (task failure, load test, dead-letter queue) are optional material for
+the presentation or for questions.
+
+## Full scenarios
+
+A run sheet following the proposal's six demonstration scenarios.
 Run every command from the repository root. All helpers use the `ccms` AWS profile.
 
 ## Before you press record

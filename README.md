@@ -218,6 +218,9 @@ ccms/
 
 ## Running on AWS
 
+Screenshots of the deployed system (app, ECS, SQS, Lambda, CloudWatch, CI/CD): [docs/EVIDENCE.md](docs/EVIDENCE.md).
+Demo video plan: [docs/DEMO.md](docs/DEMO.md).
+
 The same code runs in both places; environment variables decide which backing service is used:
 
 | Local | On AWS |
